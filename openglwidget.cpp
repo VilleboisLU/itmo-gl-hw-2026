@@ -1,7 +1,5 @@
 #include "openglwidget.h"
 
-#include <iostream>
-
 OpenGLWidget::OpenGLWidget(QOpenGLWidget *parent)
     : QOpenGLWidget(parent)
 {}
@@ -16,10 +14,6 @@ void OpenGLWidget::initializeGL()
 
 void OpenGLWidget::resizeGL(const int width, const int height)
 {
-    // Qt5
-    // const auto dpr = devicePixelRatio();
-    // onResize(static_cast<size_t>(width * dpr), static_cast<size_t>((height ? height : 1) * dpr));
-
     onResize(static_cast<size_t>(width), static_cast<size_t>(height ? height : 1));
 }
 
