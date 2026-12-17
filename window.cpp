@@ -1,161 +1,269 @@
 #include "window.h"
-
+#include "model.h"
+#include <QFormLayout>
 #include <QLabel>
+#include <QRadioButton>
+#include <QSlider>
+#include <QStackedWidget>
+#include <QToolButton>
+#include <QVBoxLayout>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QtMath>
 
-constexpr std::array<GLfloat, 21u> vertices = {
-    0.0f, 0.5f, 1.f,  0.f,  0.f,   0.5f, 1.0f, -0.5f, -0.5f, 0.f,  1.f,
-    0.f,  0.0f, 0.0f, 0.5f, -0.5f, 0.f,  0.f,  1.f,   1.0f,  0.0f,
-};
-
-constexpr std::array<GLuint, 3u> indices = {0, 1, 2};
+static int movementKey(int key)
+{
+    switch (key) {
+    case Qt::Key_W: case u'Ц': case u'ц': return Qt::Key_W;
+    case Qt::Key_A: case u'Ф': case u'ф': return Qt::Key_A;
+    case Qt::Key_S: case u'Ы': case u'ы': return Qt::Key_S;
+    case Qt::Key_D: case u'В': case u'в': return Qt::Key_D;
+    default: return 0;
+    }
+}
 
 Window::Window()
 {
-    // Add label for FPS
-    auto* fpsLabel = new QLabel("FPS: 0", this);
-    fpsLabel->setStyleSheet("QLabel { color: white; }");
-    fpsLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
-    fpsLabel->adjustSize();
-    fpsLabel->move(0, 0);
-    fpsLabel->raise();
+    setFocusPolicy(Qt::StrongFocus);
 
-    connect(this, &Window::fpsUpdated, [fpsLabel](double fps) {
-        fpsLabel->setText(QString("FPS: %1").arg(fps, 0, 'f', 0));
-        fpsLabel->adjustSize();
+    auto *fps = new QLabel("FPS: 0", this);
+    fps->setStyleSheet("color: white;");
+    fps->setAttribute(Qt::WA_TransparentForMouseEvents);
+    fps->adjustSize();
+    connect(this, &Window::fpsUpdated, fps, [fps](double value) {
+        fps->setText(QString("FPS: %1").arg(qRound(value)));
+        fps->adjustSize();
     });
+
+    auto *overlay = new QWidget(this);
+    overlay->setAttribute(Qt::WA_StyledBackground);
+    overlay->setAttribute(Qt::WA_NoMousePropagation);
+    overlay->setStyleSheet("QWidget { background: rgba(0, 0, 0, 140); color: white; }"
+                          "QLabel, QRadioButton { background: transparent; }");
+    auto *layout = new QVBoxLayout(overlay);
+    auto *toggle = new QToolButton;
+    toggle->setText("Модель и освещение");
+    toggle->setCheckable(true);
+    toggle->setChecked(true);
+    toggle->setFocusPolicy(Qt::NoFocus);
+    layout->addWidget(toggle);
+
+    auto *panel = new QWidget;
+    layout->addWidget(panel);
+    auto *form = new QFormLayout(panel);
+    auto control = [&](const QString &name, int &value, int low, int high, bool hundredths = false) {
+        auto *slider = new QSlider(Qt::Horizontal);
+        slider->setFocusPolicy(Qt::NoFocus);
+        slider->setRange(low, high);
+        slider->setValue(value);
+        slider->setMinimumWidth(110);
+        auto format = [hundredths](int v) {
+            return hundredths ? QString::number(v / 100.0, 'f', 2) : QString::number(v);
+        };
+        auto *number = new QLabel(format(value));
+        number->setMinimumWidth(35);
+        auto *row = new QHBoxLayout;
+        row->addWidget(slider);
+        row->addWidget(number);
+        form->addRow(name, row);
+        connect(slider, &QSlider::valueChanged, this, [&value, number, format](int v) {
+            value = v;
+            number->setText(format(v));
+        });
+    };
+    control("Морфинг, %", morph, 0, 100);
+    control("Блеск Фонга", shininess, 1, 256);
+
+    auto *choices = new QHBoxLayout;
+    form->addRow(choices);
+    auto *pages = new QStackedWidget;
+    form->addRow(pages);
+    auto add_page = [&] {
+        auto *page = new QWidget;
+        pages->addWidget(page);
+        form = new QFormLayout(page);
+        form->setContentsMargins(0, 0, 0, 0);
+        return page;
+    };
+    auto *directional_page = add_page();
+    control("Интенсивность, %", directional_intensity, 0, 200);
+    control("Азимут, °", azimuth, -180, 180);
+    control("Возвышение, °", elevation, -90, 90);
+    auto *spot_page = add_page();
+    control("Интенсивность, %", spot_intensity, 0, 300);
+    control("Радиус пятна, ед.", spot_radius, 1, 300, true);
+    control("Переход, % радиуса", transition_percent, 0, 100);
+
+    auto add_mode = [&](const QString &name, Lighting mode) {
+        auto *button = new QRadioButton(name, panel);
+        button->setFocusPolicy(Qt::NoFocus);
+        choices->addWidget(button);
+        connect(button, &QRadioButton::toggled, this, [=](bool checked) {
+            if (!checked)
+                return;
+            lighting = mode;
+            pages->setCurrentWidget(mode == Lighting::Directional ? directional_page : spot_page);
+        });
+        button->setChecked(mode == lighting);
+    };
+    add_mode("Направленный", Lighting::Directional);
+    add_mode("Прожектор", Lighting::Spot);
+    connect(toggle, &QToolButton::toggled, this, [overlay, panel](bool visible) {
+        panel->setVisible(visible);
+        overlay->adjustSize();
+    });
+    overlay->adjustSize();
+    overlay->move(0, 20);
+}
+
+void Window::keyPressEvent(QKeyEvent *event)
+{
+    const int key = movementKey(event->key());
+    if (!key || event->isAutoRepeat())
+        return;
+    if (keys.isEmpty())
+        timer.start();
+    keys.insert(key);
+}
+
+void Window::keyReleaseEvent(QKeyEvent *event)
+{
+    if (!event->isAutoRepeat())
+        keys.remove(movementKey(event->key()));
+}
+
+void Window::mousePressEvent(QMouseEvent *event)
+{
+    if (event->button() != Qt::LeftButton || childAt(event->pos()))
+        return;
+    setFocus();
+    last_mouse = event->pos();
+    rotating = true;
+}
+
+void Window::mouseMoveEvent(QMouseEvent *event)
+{
+    if (!rotating || !(event->buttons() & Qt::LeftButton))
+        return;
+    const QPoint delta = event->pos() - last_mouse;
+    last_mouse = event->pos();
+    yaw += delta.x() * 0.22f;
+    pitch = qBound(-89.f, pitch - delta.y() * 0.22f, 89.f);
+}
+
+void Window::mouseReleaseEvent(QMouseEvent *event)
+{
+    if (event->button() == Qt::LeftButton)
+        rotating = false;
+}
+
+void Window::focusOutEvent(QFocusEvent *event)
+{
+    keys.clear();
+    rotating = false;
+    OpenGLWidget::focusOutEvent(event);
+}
+
+QMatrix4x4 Window::cameraView()
+{
+    const float x = qDegreesToRadians(pitch), y = qDegreesToRadians(yaw);
+    const QVector3D camera_front(sin(y) * cos(x), sin(x), -cos(y) * cos(x));
+    const QVector3D camera_right(cos(y), 0, sin(y));
+    if (!keys.isEmpty()) {
+        auto axis = [this](int a, int b) { return keys.contains(a) - keys.contains(b); };
+        const auto motion = camera_front * axis(Qt::Key_W, Qt::Key_S) + camera_right * axis(Qt::Key_D, Qt::Key_A);
+        const float delta_time = qMin(timer.restart() / 1000.f, 0.1f);
+        camera_pos += motion.normalized() * delta_time;
+    }
+    QMatrix4x4 view;
+    const QVector3D camera_target = camera_pos + camera_front;
+    const QVector3D up(0, 1, 0);
+    view.lookAt(camera_pos, camera_target, up);
+    return view;
 }
 
 Window::~Window()
 {
-    texture_.reset();
-    program_.reset();
+    if (!isValid())
+        return;
+    makeCurrent();
+    vao.destroy();
+    vbo.destroy();
+    ibo.destroy();
+    doneCurrent();
 }
 
 void Window::onInit()
 {
-    // Configure shaders
-    program_ = std::make_unique<QOpenGLShaderProgram>(this);
-    program_->addShaderFromSourceFile(QOpenGLShader::Vertex, ":/shaders/template.vs");
-    program_->addShaderFromSourceFile(QOpenGLShader::Fragment, ":/shaders/template.fs");
-    if (!program_->link()) {
-        qDebug() << "Ошибка линковки:" << program_->log();
-    }
-    program_->bind();
+    if (!sp.addShaderFromSourceFile(QOpenGLShader::Vertex, ":/shaders/morph.vert")
+        || !sp.addShaderFromSourceFile(QOpenGLShader::Fragment, ":/shaders/phong.frag")
+        || !sp.link())
+        qFatal("%s", qPrintable(sp.log()));
 
-    // Configure textures
-    texture_ = std::make_unique<QOpenGLTexture>(QImage(":/textures/cat.jpg"));
-    texture_->setMinMagFilters(QOpenGLTexture::Linear, QOpenGLTexture::Linear);
-    texture_->setWrapMode(QOpenGLTexture::WrapMode::Repeat);
-    program_->setUniformValue("tex_2d", 0);
+    Model model = loadModel(":/models/portal_gun.glb");
+    index_count = model.indices.size();
+    appendSphere(model);
+    sphere_index_count = model.indices.size() - index_count;
+    vao.create();
+    vao.bind();
+    vbo.create();
+    vbo.bind();
+    vbo.allocate(model.vertices.data(), model.vertices.size() * sizeof(Vertex));
+    ibo.create();
+    ibo.bind();
+    ibo.allocate(model.indices.data(), model.indices.size() * sizeof(quint32));
 
-    // Configure uniforms
-    mvpUniform_ = program_->uniformLocation("mvp");
-    colorUniform_ = program_->uniformLocation("color");
-    program_->setUniformValue(colorUniform_, QColor::fromHsv(0, 0, 255));
+    sp.enableAttributeArray(0);
+    sp.setAttributeBuffer(0, GL_FLOAT, offsetof(Vertex, pos), 3, sizeof(Vertex));
+    sp.enableAttributeArray(1);
+    sp.setAttributeBuffer(1, GL_FLOAT, offsetof(Vertex, norm), 3, sizeof(Vertex));
+    vao.release();
+    vbo.release();
 
-    // Create VAO object
-    vao_.create();
-    vao_.bind();
-
-    // Create VBO
-    vbo_.create();
-    vbo_.bind();
-    vbo_.setUsagePattern(QOpenGLBuffer::StaticDraw);
-    vbo_.allocate(vertices.data(), static_cast<int>(vertices.size() * sizeof(GLfloat)));
-
-    // Create IBO
-    ibo_.create();
-    ibo_.bind();
-    ibo_.setUsagePattern(QOpenGLBuffer::StaticDraw);
-    ibo_.allocate(indices.data(), static_cast<int>(indices.size() * sizeof(GLuint)));
-
-    // Bind attributes
-    program_->enableAttributeArray(0);
-    program_->setAttributeBuffer(0, GL_FLOAT, 0, 2, static_cast<int>(7 * sizeof(GLfloat)));
-
-    program_->enableAttributeArray(1);
-    program_->setAttributeBuffer(1,
-                                 GL_FLOAT,
-                                 static_cast<int>(2 * sizeof(GLfloat)),
-                                 3,
-                                 static_cast<int>(7 * sizeof(GLfloat)));
-
-    program_->enableAttributeArray(2);
-    program_->setAttributeBuffer(2,
-                                 GL_FLOAT,
-                                 static_cast<int>(5 * sizeof(GLfloat)),
-                                 2,
-                                 static_cast<int>(7 * sizeof(GLfloat)));
-
-    // Release all
-    program_->release();
-
-    vao_.release();
-    vbo_.release();
-    ibo_.release();
-
-    // Start timer for animation (if needed)
-    timer_.start();
-
-    // Еnable depth test and face culling
     glEnable(GL_DEPTH_TEST);
-    glEnable(GL_CULL_FACE);
+    glClearColor(0.10f, 0.13f, 0.18f, 1.f);
+}
 
-    // Clear all FBO buffers
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+void Window::onResize(size_t width, size_t height)
+{
+    const float aspect = float(width) / height;
+    const float h = 0.044f / qMin(1.f, aspect);
+    projection.setToIdentity();
+    projection.frustum(-h * aspect, h * aspect, -h, h, 0.1f, 20.f);
 }
 
 void Window::onRender()
 {
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    const auto view = cameraView();
+    auto model_view = view;
+    model_view.rotate(70.f, 0, 1, 0);
+    const float angle = qDegreesToRadians(float(azimuth));
+    const float height = qDegreesToRadians(float(elevation));
+    const QVector3D light_dir(sin(angle) * cos(height), sin(height), cos(angle) * cos(height));
+    const float center_depth = qMax(0.1f, -view.map(QVector3D()).z());
 
-    // Calculate MVP matrix
-    model_.setToIdentity();
-    model_.translate(0, 0, -1.5);
-    view_.setToIdentity();
-    const auto mvp = projection_ * view_ * model_;
-
-    // Bind shader program
-    program_->bind();
-
-    // Update uniform values
-    program_->setUniformValue(mvpUniform_, mvp);
-
-    if (animated_ && сolorAnimated_) {
-        const float dt = timer_.restart() / 1000.0f;
-        hue_ = std::fmod(hue_ + dt * (60.0f / 360.0f), 1.0f);
-        program_->setUniformValue(colorUniform_, QColor::fromHsvF(hue_, 1.0, 1.0));
+    sp.bind();
+    sp.setUniformValue("light_dir", view.mapVector(light_dir.normalized()));
+    sp.setUniformValue("directional_intensity", lighting == Lighting::Spot ? 0.f : directional_intensity * 0.01f);
+    sp.setUniformValue("spot_intensity", lighting == Lighting::Directional ? 0.f : spot_intensity * 0.01f);
+    sp.setUniformValue("beam_slope", spot_radius * 0.01f / center_depth);
+    sp.setUniformValue("transition", transition_percent * 0.01f);
+    sp.setUniformValue("shininess", float(shininess));
+    sp.setUniformValue("model_view", model_view);
+    sp.setUniformValue("projection", projection);
+    vao.bind();
+    sp.setUniformValue("morph", morph * 0.01f);
+    if (morph > 0) {
+        sp.setUniformValue("core", 1);
+        const auto offset = reinterpret_cast<const void *>(index_count * sizeof(quint32));
+        glDrawElements(GL_TRIANGLES, sphere_index_count, GL_UNSIGNED_INT, offset);
     }
-
-    // Add textures
-    glActiveTexture(GL_TEXTURE0);
-    texture_->bind();
-
-    // Bind VAO
-    vao_.bind();
-
-    // Draw
-    glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_INT, nullptr);
-
-    // Release all
-    vao_.release();
-    program_->release();
-    texture_->release();
-
-    if (animated_)
-        update();
-}
-
-void Window::onResize(const size_t width, const size_t height)
-{
-    // Configure viewport
-    glViewport(0, 0, static_cast<GLint>(width), static_cast<GLint>(height));
-
-    // Configure matrix
-    const auto aspect = static_cast<float>(width) / static_cast<float>(height);
-    const auto zNear = 0.1f;
-    const auto zFar = 100.0f;
-    const auto fov = 60.0f;
-    projection_.setToIdentity();
-    projection_.perspective(fov, aspect, zNear, zFar);
+    if (morph < 100) {
+        sp.setUniformValue("core", 0);
+        glDrawElements(GL_TRIANGLES, index_count, GL_UNSIGNED_INT, nullptr);
+    }
+    vao.release();
+    sp.release();
+    update();
 }

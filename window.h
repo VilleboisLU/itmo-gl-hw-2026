@@ -1,44 +1,48 @@
 #pragma once
 
 #include "openglwidget.h"
-
 #include <QElapsedTimer>
+#include <QSet>
 #include <QOpenGLBuffer>
 #include <QOpenGLShaderProgram>
-#include <QOpenGLTexture>
 #include <QOpenGLVertexArrayObject>
-#include <QWindow>
 
-class Window : public OpenGLWidget
-{
-    Q_OBJECT
-
+class Window : public OpenGLWidget {
 public:
     Window();
-    ~Window();
+    ~Window() override;
 
+private:
     void onInit() override;
     void onRender() override;
     void onResize(size_t width, size_t height) override;
 
-private:
-    QElapsedTimer timer_;
-    GLint colorUniform_ = -1;
-    float hue_ = 0;
+    void keyPressEvent(QKeyEvent *event) override;
+    void keyReleaseEvent(QKeyEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
+    void focusOutEvent(QFocusEvent *event) override;
+    QMatrix4x4 cameraView();
 
-    GLint mvpUniform_ = -1;
+    QVector3D camera_pos { 0, 0.85f, 2.8f };
+    float yaw = 0, pitch = -16.89f;
+    QSet<int> keys;
+    QElapsedTimer timer;
+    QPoint last_mouse;
+    bool rotating = false;
 
-    QMatrix4x4 model_;
-    QMatrix4x4 view_;
-    QMatrix4x4 projection_;
+    int morph = 0;
+    enum class Lighting { Directional, Spot };
+    Lighting lighting = Lighting::Directional;
+    int directional_intensity = 85, azimuth = -45, elevation = 45;
+    int spot_intensity = 100, spot_radius = 73, transition_percent = 25;
+    int shininess = 48;
 
-    QOpenGLBuffer vbo_{QOpenGLBuffer::Type::VertexBuffer};
-    QOpenGLBuffer ibo_{QOpenGLBuffer::Type::IndexBuffer};
-    QOpenGLVertexArrayObject vao_;
-
-    std::unique_ptr<QOpenGLTexture> texture_;
-    std::unique_ptr<QOpenGLShaderProgram> program_;
-
-    bool animated_ = true;
-    bool сolorAnimated_ = animated_;
+    QOpenGLShaderProgram sp;
+    QOpenGLVertexArrayObject vao;
+    QOpenGLBuffer vbo;
+    QOpenGLBuffer ibo { QOpenGLBuffer::IndexBuffer };
+    int index_count = 0, sphere_index_count = 0;
+    QMatrix4x4 projection;
 };

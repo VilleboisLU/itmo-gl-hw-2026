@@ -1,7 +1,7 @@
 <RCC>
     <qresource prefix="/">
-        <file>shaders/template.fs</file>
-        <file>shaders/template.vs</file>
-        <file>textures/cat.jpg</file>
+        <file>models/portal_gun.glb</file>
+        <file>shaders/morph.vert</file>
+        <file>shaders/phong.frag</file>
     </qresource>
 </RCC>

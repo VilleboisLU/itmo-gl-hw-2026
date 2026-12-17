@@ -15,14 +15,14 @@ set(PROJECT_SOURCES
         main.cpp
         window.cpp
         window.h
-        textures/cat.jpg
+        model.cpp model.h
 )
 
 add_executable(itmo-gl-hw-2026
     ${PROJECT_SOURCES}
     resources.qrc
-    shaders/template.fs
-    shaders/template.vs
+    shaders/phong.frag
+    shaders/morph.vert
     openglwidget.h openglwidget.cpp
 )
 
